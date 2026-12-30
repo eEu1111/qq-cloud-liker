@@ -248,7 +248,9 @@ class QzoneClient:
             raise QzoneError(f"friend_feed 请求失败: {exc}") from exc
         if resp.status_code >= 400:
             raise QzoneError(f"friend_feed HTTP {resp.status_code}")
-        return resp.text or ""
+        body = resp.text or ""
+        log.info("friend_feed GET -> %s (%d bytes)", resp.url.split("?")[0], len(body))
+        return body
 
     CARD_APPID = 7030  # 名片应用 appid，动态是 311
 
