@@ -239,13 +239,18 @@ class QzoneClient:
         if self.dry_run:
             return _dry_friend_feed_html()
         try:
-            resp = self.s.get(
-                # Qzone 会对不带 _t_ 的首页返回缓存版（没有点赞按钮），加随机参数强制刷新
+            # 不复用 self.s 的默认头：带上 Origin 时 Qzone 会返回不含点赞按钮的
+            # 简化版首页；同时加随机参数 _t_ 避开没有点赞按钮的缓存页。
+            resp = requests.get(
                 f"https://user.qzone.qq.com/{self.uin}?_t_={random.random()}",
                 timeout=self.timeout,
                 cookies=self.cookies,
-                # 带上 Origin 时 Qzone 会返回不含点赞按钮的简化版首页，这里去掉它
-                headers={"Origin": None},
+                headers={
+                    "User-Agent": UA,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                    "Accept-Language": "zh-CN,zh;q=0.9",
+                    "Referer": f"https://user.qzone.qq.com/{self.uin}",
+                },
             )
         except requests.RequestException as exc:
             raise QzoneError(f"friend_feed 请求失败: {exc}") from exc
