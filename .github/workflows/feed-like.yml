@@ -8,7 +8,11 @@ on:
       max_like:
         description: "单次最多点赞几条"
         required: false
-        default: "20"
+        default: "80"
+      window_minutes:
+        description: "回溯多少分钟（默认15，覆盖过去10分钟并留出调度延迟余量）"
+        required: false
+        default: "15"
 
 concurrency:
   group: qq-feed-like
@@ -28,7 +32,8 @@ jobs:
         env:
           QQ_UIN: ${{ secrets.QQ_UIN }}
           QQ_COOKIE: ${{ secrets.QQ_COOKIE }}
-          MAX_LIKE: ${{ inputs.max_like || '20' }}
+          MAX_LIKE: ${{ inputs.max_like || '80' }}
+          QQ_WINDOW_MINUTES: ${{ inputs.window_minutes || '15' }}
           INTERVAL_MS: "1500"
           LOG_PATH: ${{ github.workspace }}/like.log
         run: node like-feed.cjs
