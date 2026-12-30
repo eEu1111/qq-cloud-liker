@@ -1,8 +1,5 @@
 name: 空间动态秒赞
 
-# 说明：GitHub 托管运行器会被 QQ 空间返回不含点赞按钮的简化页，
-# 自动任务已改为本机 Windows 计划任务（QQ_FriendFeed_Like）执行。
-# 这个 workflow 保留为手动触发，供在可访问网络（如自托管 runner）时使用。
 on:
   workflow_dispatch:
     inputs:
@@ -25,21 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-
-      - name: 安装依赖
-        run: pip install -r requirements.txt
-
       - name: 刷新好友动态并给未赞说说点赞
         env:
           QQ_UIN: ${{ secrets.QQ_UIN }}
           QQ_COOKIE: ${{ secrets.QQ_COOKIE }}
-          QQ_TIMEOUT: "10"
-        run: |
-          python main.py feed-like --max-like ${{ inputs.max_like || '20' }}
+          MAX_LIKE: ${{ inputs.max_like || '20' }}
+          INTERVAL_MS: "1500"
+          LOG_PATH: ${{ github.workspace }}/like.log
+        run: node like-feed.cjs
 
       - name: 保存运行记录
         if: always()
