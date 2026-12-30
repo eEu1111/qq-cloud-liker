@@ -2,15 +2,11 @@ name: 空间动态秒赞
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
-      since:
-        description: "只赞最近多少分钟（手动测试可填 1440）"
-        required: false
-        default: "20"
       max_like:
-        description: "单次最多点赞几条（只探测不点赞填 0）"
+        description: "单次最多点赞几条"
         required: false
         default: "20"
 
@@ -24,7 +20,7 @@ permissions:
 jobs:
   feed-like:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -36,14 +32,13 @@ jobs:
       - name: 安装依赖
         run: pip install -r requirements.txt
 
-      - name: 扫描并点赞新动态
+      - name: 刷新好友动态并给未赞说说点赞
         env:
           QQ_UIN: ${{ secrets.QQ_UIN }}
           QQ_COOKIE: ${{ secrets.QQ_COOKIE }}
-          QQ_FRIENDS: ${{ secrets.QQ_FRIENDS }}
           QQ_TIMEOUT: "10"
         run: |
-          python main.py feed-like --num 2 --since ${{ inputs.since || '20' }} --max-like ${{ inputs.max_like || '20' }}
+          python main.py feed-like --max-like ${{ inputs.max_like || '20' }}
 
       - name: 保存运行记录
         if: always()
