@@ -1,6 +1,8 @@
 name: 空间动态秒赞
 
 on:
+  schedule:
+    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       max_like:
