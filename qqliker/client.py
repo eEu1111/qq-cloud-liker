@@ -244,6 +244,8 @@ class QzoneClient:
                 f"https://user.qzone.qq.com/{self.uin}?_t_={random.random()}",
                 timeout=self.timeout,
                 cookies=self.cookies,
+                # 带上 Origin 时 Qzone 会返回不含点赞按钮的简化版首页，这里去掉它
+                headers={"Origin": None},
             )
         except requests.RequestException as exc:
             raise QzoneError(f"friend_feed 请求失败: {exc}") from exc
