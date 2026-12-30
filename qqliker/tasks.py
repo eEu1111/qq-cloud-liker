@@ -150,7 +150,20 @@ def run_feed_like(
     items = parse_friend_feed_likes(page)
     if not items:
         if 'name="feed_data"' in page:
-            raise QzoneError("好友动态里有说说但没解析到点赞按钮，页面结构可能已变化")
+            title_match = re.search(r"<title>(.*?)</title>", page, re.I | re.S)
+            title = html_lib.unescape(title_match.group(1)).strip()[:80] if title_match else ""
+            markers = {
+                "like_btn": page.count("qz_like_btn_v3"),
+                "islike": page.count("data-islike"),
+                "feed_data": page.count('name="feed_data"'),
+                "login": page.count("登录"),
+                "verify": page.count("验证"),
+                "captcha": page.count("captcha"),
+            }
+            raise QzoneError(
+                "好友动态里有说说但没解析到点赞按钮，页面结构可能已变化"
+                f"（len={len(page)}, title={title!r}, markers={markers}）"
+            )
         report.add("当前好友动态里没有可点赞的说说")
         return report
 
