@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,6 +18,41 @@ def mask_uin(uin: str) -> str:
     """日志里给 QQ 号打码，避免公开仓库的 Actions 日志泄露好友列表。"""
     s = str(uin)
     return f"{s[:3]}****{s[-2:]}" if len(s) > 5 else "****"
+
+
+_FEED_LIKE_TAG_RE = re.compile(r"<a\b[^>]*\bqz_like_btn_v3\b[^>]*>", re.I)
+_HTML_ATTR_RE = re.compile(r'([\w-]+)="([^"]*)"')
+_MOOD_TID_RE = re.compile(r"/mood/([^/?#\"']+)")
+_MOOD_UIN_RE = re.compile(r"user\.qzone\.qq\.com/(\d+)")
+
+
+def parse_friend_feed_likes(page: str) -> list[dict[str, Any]]:
+    """从空间首页 HTML 的「好友动态」里解析出每条说说的点赞状态。
+
+    首页已经把好友动态聚合渲染好了，不需要逐个好友去请求。
+    """
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for tag in _FEED_LIKE_TAG_RE.findall(page or ""):
+        attrs = {k: html_lib.unescape(v) for k, v in _HTML_ATTR_RE.findall(tag)}
+        unikey = attrs.get("data-unikey", "")
+        curkey = attrs.get("data-curkey", "")
+        if not unikey or not curkey or unikey in seen:
+            continue
+        seen.add(unikey)
+        tid_match = _MOOD_TID_RE.search(unikey)
+        uin_match = _MOOD_UIN_RE.search(unikey)
+        items.append(
+            {
+                "unikey": unikey,
+                "curkey": curkey,
+                "tid": tid_match.group(1) if tid_match else unikey,
+                "uin": uin_match.group(1) if uin_match else "",
+                "liked": attrs.get("data-islike") == "1",
+                "like_count": attrs.get("data-likecnt") or "0",
+            }
+        )
+    return items
 
 
 @dataclass
@@ -90,7 +127,7 @@ def run_card_like(
 
 def run_feed_like(
     client: QzoneClient,
-    friends: list[str],
+    friends: list[str] | None = None,
     num: int = 2,
     since_minutes: int = 15,
     max_like: int = 20,
@@ -98,55 +135,38 @@ def run_feed_like(
     max_friends: int = 0,
     now: float | None = None,
 ) -> TaskReport:
-    """扫好友空间的最新说说，给 ``since_minutes`` 分钟内、还没赞过的点个赞。
+    """刷新当前账号的「好友动态」，把这一页里还没赞过的说说都赞一遍。
 
-    之前那版拉的是自己空间的说说（等于白赞），这里改成逐个好友取最新几条。
+    旧版逐个好友发请求，799 个好友就是 799 次请求，又慢又容易被隐私
+    设置挡掉。这里改成只 GET 一次空间首页：好友动态已经聚合渲染在
+    页面 HTML 里，从中解析出未赞的说说再逐条点赞即可。
+    为兼容旧调用，``friends/num/since_minutes/max_friends/now`` 参数保留但不再使用。
     """
     report = TaskReport(name="空间动态点赞")
-    targets = friends[:max_friends] if max_friends else friends
-    if not targets:
-        report.add("未配置好友列表（QQ_FRIENDS 或 config/friends.txt）")
+    page = client.friend_feed_html()
+    if not page:
+        raise QzoneError("好友动态页面为空，Cookie 可能已失效")
+
+    items = parse_friend_feed_likes(page)
+    if not items:
+        if 'name="feed_data"' in page:
+            raise QzoneError("好友动态里有说说但没解析到点赞按钮，页面结构可能已变化")
+        report.add("当前好友动态里没有可点赞的说说")
         return report
 
-    cutoff = (now or time.time()) - since_minutes * 60
-    pending: list[dict[str, Any]] = []
-    fetch_failed = 0
-    last_fetch_error = ""
-    for fuin in targets:
-        try:
-            feeds = client.list_feeds(num=num, uin=fuin)
-        except Exception as exc:
-            fetch_failed += 1
-            last_fetch_error = str(exc)
-            log.info("好友 %s 说说拉取失败: %s", mask_uin(fuin), exc)
-            continue
-        for f in feeds:
-            if int(f.get("created_time") or 0) >= cutoff and not f.get("liked"):
-                pending.append(f)
-        time.sleep(0.15)
-
-    log.info(
-        "扫了 %d 位好友，读取失败 %d 位，%d 分钟内的新说说 %d 条",
-        len(targets),
-        fetch_failed,
-        since_minutes,
-        len(pending),
-    )
-    if fetch_failed == len(targets):
-        raise QzoneError(f"全部 {len(targets)} 位好友的动态都读取失败，最后错误: {last_fetch_error}")
+    pending = [item for item in items if not item["liked"]]
+    already = len(items) - len(pending)
+    log.info("好友动态共 %d 条，未赞 %d 条，已赞 %d 条", len(items), len(pending), already)
     if not pending:
-        msg = f"最近 {since_minutes} 分钟没有新说说"
-        if fetch_failed:
-            msg += f"；另有 {fetch_failed} 位好友动态读取失败"
-        report.add(msg)
+        report.add(f"好友动态 {len(items)} 条都已赞过")
         return report
 
     for feed in pending[:max_like]:
-        who = feed.get("nick") or mask_uin(str(feed.get("uin") or ""))
+        who = mask_uin(feed.get("uin") or "")
         try:
             if client.like_feed(feed):
                 report.ok += 1
-                report.add(f"{who}: 已赞 {(feed.get('content') or '')[:12]}")
+                report.add(f"{who}/{feed.get('tid')}: 已赞")
             else:
                 report.failed += 1
                 report.add(f"{who}/{feed.get('tid')}: 点赞失败")
@@ -154,4 +174,8 @@ def run_feed_like(
             report.failed += 1
             report.add(f"{who}/{feed.get('tid')}: 异常 {exc}")
         time.sleep(interval)
+
+    if len(pending) > max_like:
+        report.skipped += len(pending) - max_like
+        report.add(f"还有 {len(pending) - max_like} 条未赞，留给下一轮")
     return report
