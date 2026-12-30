@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             note="dry-run" if dry_run else "",
         )
     write_step_summary(reports)
-    return 0
+    return 1 if any(r.failed for r in reports) else 0
 
 
 def log_error(msg: str) -> None:
