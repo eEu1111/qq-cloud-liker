@@ -240,7 +240,8 @@ class QzoneClient:
             return _dry_friend_feed_html()
         try:
             resp = self.s.get(
-                f"https://user.qzone.qq.com/{self.uin}",
+                # Qzone 会对不带 _t_ 的首页返回缓存版（没有点赞按钮），加随机参数强制刷新
+                f"https://user.qzone.qq.com/{self.uin}?_t_={random.random()}",
                 timeout=self.timeout,
                 cookies=self.cookies,
             )
