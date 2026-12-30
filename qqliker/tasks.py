@@ -7,9 +7,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .client import QzoneClient
+from .client import QzoneClient, QzoneError
 
 log = logging.getLogger("qqliker.tasks")
+
+
+def mask_uin(uin: str) -> str:
+    """日志里给 QQ 号打码，避免公开仓库的 Actions 日志泄露好友列表。"""
+    s = str(uin)
+    return f"{s[:3]}****{s[-2:]}" if len(s) > 5 else "****"
 
 
 @dataclass
@@ -104,24 +110,39 @@ def run_feed_like(
 
     cutoff = (now or time.time()) - since_minutes * 60
     pending: list[dict[str, Any]] = []
+    fetch_failed = 0
+    last_fetch_error = ""
     for fuin in targets:
         try:
             feeds = client.list_feeds(num=num, uin=fuin)
         except Exception as exc:
-            log.info("好友 %s 说说拉取失败: %s", fuin, exc)
+            fetch_failed += 1
+            last_fetch_error = str(exc)
+            log.info("好友 %s 说说拉取失败: %s", mask_uin(fuin), exc)
             continue
         for f in feeds:
             if int(f.get("created_time") or 0) >= cutoff and not f.get("liked"):
                 pending.append(f)
         time.sleep(0.15)
 
-    log.info("扫了 %d 位好友，%d 分钟内的新说说 %d 条", len(targets), since_minutes, len(pending))
+    log.info(
+        "扫了 %d 位好友，读取失败 %d 位，%d 分钟内的新说说 %d 条",
+        len(targets),
+        fetch_failed,
+        since_minutes,
+        len(pending),
+    )
+    if fetch_failed == len(targets):
+        raise QzoneError(f"全部 {len(targets)} 位好友的动态都读取失败，最后错误: {last_fetch_error}")
     if not pending:
-        report.add(f"最近 {since_minutes} 分钟没有新说说")
+        msg = f"最近 {since_minutes} 分钟没有新说说"
+        if fetch_failed:
+            msg += f"；另有 {fetch_failed} 位好友动态读取失败"
+        report.add(msg)
         return report
 
     for feed in pending[:max_like]:
-        who = feed.get("nick") or feed.get("uin")
+        who = feed.get("nick") or mask_uin(str(feed.get("uin") or ""))
         try:
             if client.like_feed(feed):
                 report.ok += 1
