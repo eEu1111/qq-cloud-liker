@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from qqliker.client import QzoneClient, calc_gtk, loads_js, parse_cookies
-from qqliker.tasks import run_card_like, run_feed_like
+from qqliker.tasks import parse_friend_feed_likes, run_card_like, run_feed_like
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -182,26 +182,31 @@ def test_run_card_like_aggregates():
     assert len([c for c in session.calls if "internal_dolike_app" not in c[0]]) == 4
 
 
-def test_run_feed_like_only_recent_and_unliked():
-    now = 1731500100
-    payload = {
-        "code": 0,
-        "msglist": [
-            {"tid": "new", "created_time": now - 60, "liked": 0, "name": "A"},
-            {"tid": "liked", "created_time": now - 60, "liked": 1, "name": "B"},
-            {"tid": "old", "created_time": now - 99999, "liked": 0, "name": "C"},
-        ],
-    }
-    session = FakeSession(
-        {
-            "emotion_cgi_msglist_v6": FakeResp("_Callback(" + json.dumps(payload) + ");"),
-            "internal_dolike_app": FakeResp('{"ret":0,"msg":"succ"}'),
-        }
-    )
+FEED_HTML = (
+    '<a class="item qz_like_btn_v3 " data-islike="0" data-likecnt="2" '
+    'data-unikey="http://user.qzone.qq.com/12345/mood/new" '
+    'data-curkey="http://user.qzone.qq.com/12345/mood/new" href="javascript:;"></a>'
+    '<a class="item qz_like_btn_v3 " data-islike="1" data-likecnt="3" '
+    'data-unikey="http://user.qzone.qq.com/12345/mood/liked" '
+    'data-curkey="http://user.qzone.qq.com/12345/mood/liked" href="javascript:;"></a>'
+)
+
+
+def test_parse_friend_feed_likes():
+    items = parse_friend_feed_likes(FEED_HTML + FEED_HTML)
+    assert len(items) == 2
+    assert items[0]["liked"] is False
+    assert items[1]["liked"] is True
+    assert items[0]["tid"] == "new"
+    assert items[0]["uin"] == "12345"
+    assert items[0]["like_count"] == "2"
+
+
+def test_run_feed_like_aggregated_feed(monkeypatch):
+    session = FakeSession({"internal_dolike_app": FakeResp('{"ret":0,"msg":"succ"}')})
     client = make_client(session)
-    report = run_feed_like(
-        client, ["12345"], num=3, since_minutes=15, max_like=10, interval=0, now=now
-    )
+    monkeypatch.setattr(QzoneClient, "friend_feed_html", lambda self: FEED_HTML)
+    report = run_feed_like(client, ["12345"], max_like=10, interval=0)
     assert report.ok == 1
     assert report.failed == 0
     like_calls = [c for c in session.calls if "internal_dolike_app" in c[0]]
