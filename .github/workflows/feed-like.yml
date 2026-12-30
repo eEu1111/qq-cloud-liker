@@ -1,22 +1,30 @@
-name: 空间动态秒赞（每 5 分钟）
+name: 空间动态秒赞
 
-# GitHub Actions 的最小调度间隔就是 5 分钟，且高峰期会有 3~15 分钟延迟。
-# 想要"发出来 1 分钟内就赞"，请改用 worker/ 目录里的 Cloudflare Worker 版本（每分钟）。
 on:
-  # 空间动态赞由你自己在手机上点，这里默认不再定时跑，需要时手动触发
+  schedule:
+    - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      since:
+        description: "只赞最近多少分钟（手动测试可填 1440）"
+        required: false
+        default: "20"
+      max_like:
+        description: "单次最多点赞几条（只探测不点赞填 0）"
+        required: false
+        default: "20"
 
 concurrency:
   group: qq-feed-like
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   feed-like:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,6 +40,21 @@ jobs:
         env:
           QQ_UIN: ${{ secrets.QQ_UIN }}
           QQ_COOKIE: ${{ secrets.QQ_COOKIE }}
+          QQ_FRIENDS: ${{ secrets.QQ_FRIENDS }}
+          QQ_TIMEOUT: "10"
         run: |
-          # 逐个好友扫最新说说，只赞最近 8 分钟内的（5 分钟一轮，基本不重复）
-          python main.py feed-like --num 2 --since 8 --max-like 20
+          python main.py feed-like --num 2 --since ${{ inputs.since || '20' }} --max-like ${{ inputs.max_like || '20' }}
+
+      - name: 保存运行记录
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/runs.json
+          if git diff --cached --quiet; then
+            echo "无运行记录变化"
+          else
+            git commit -m "chore: 记录空间动态点赞运行"
+            git pull --rebase -q || true
+            git push || true
+          fi
