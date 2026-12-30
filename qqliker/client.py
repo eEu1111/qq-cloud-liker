@@ -230,6 +230,26 @@ class QzoneClient:
             )
         return nickname or self.uin
 
+    def friend_feed_html(self) -> str:
+        """获取空间首页 HTML，其中服务端渲染了当前账号的「好友动态」。
+
+        只需要一次 GET，就能拿到页面上的好友说说及其点赞按钮状态
+        （data-islike / data-unikey / data-curkey），不必逐个好友请求。
+        """
+        if self.dry_run:
+            return _dry_friend_feed_html()
+        try:
+            resp = self.s.get(
+                f"https://user.qzone.qq.com/{self.uin}",
+                timeout=self.timeout,
+                cookies=self.cookies,
+            )
+        except requests.RequestException as exc:
+            raise QzoneError(f"friend_feed 请求失败: {exc}") from exc
+        if resp.status_code >= 400:
+            raise QzoneError(f"friend_feed HTTP {resp.status_code}")
+        return resp.text or ""
+
     CARD_APPID = 7030  # 名片应用 appid，动态是 311
 
     def card_likeable_today(self, fuin: str) -> int | None:
@@ -423,3 +443,14 @@ def _dry_feed_jsonp() -> str:
         ],
     }
     return "_Callback(" + json.dumps(payload, ensure_ascii=False) + ");"
+
+
+def _dry_friend_feed_html() -> str:
+    """dry-run 用的好友动态首页 HTML（一条未赞说说）。"""
+    return (
+        '<a class="item qz_like_btn_v3 " data-islike="0" data-likecnt="0" '
+        'data-unikey="http://user.qzone.qq.com/10001/mood/dry-run-1" '
+        'data-curkey="http://user.qzone.qq.com/10001/mood/dry-run-1" '
+        'href="javascript:;">'
+        "</a>"
+    )
